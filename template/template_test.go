@@ -1,6 +1,7 @@
 package template
 
 import (
+	"errors"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -156,6 +157,64 @@ func TestRenderMissingTemplateDoesNotCommitResponse(t *testing.T) {
 	}
 	if w.committed {
 		t.Fatal("Render committed the response for a missing template")
+	}
+}
+
+func TestRenderContentType(t *testing.T) {
+	tmpl := template.Must(template.New("root").Parse(`{{define "row"}}<tr><td>a</td></tr>{{end}}`))
+	templates := map[string]*template.Template{"page": tmpl}
+
+	tests := []struct {
+		name   string
+		preset string
+		want   string
+	}{
+		{name: "defaults to HTML for a fragment", want: "text/html; charset=utf-8"},
+		{name: "keeps a value set by the handler", preset: "application/xhtml+xml", want: "application/xhtml+xml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			if tt.preset != "" {
+				rec.Header().Set("Content-Type", tt.preset)
+			}
+
+			if err := Render(rec, http.StatusOK, templates, "page", "row", nil); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+
+			// Result holds the headers as they were when the status was written.
+			if got := rec.Result().Header.Get("Content-Type"); got != tt.want {
+				t.Errorf("Content-Type = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRenderMissingTemplateLeavesHeadersUnchanged(t *testing.T) {
+	tmpl := template.Must(template.New("root").Parse(`{{define "present"}}present{{end}}`))
+	templates := map[string]*template.Template{"page": tmpl}
+
+	tests := []struct {
+		name     string
+		ns       string
+		template string
+	}{
+		{name: "unknown page", ns: "missing", template: "present"},
+		{name: "unknown block", ns: "page", template: "missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newCommitTrackingWriter()
+
+			err := Render(w, http.StatusOK, templates, tt.ns, tt.template, nil)
+			if !errors.Is(err, ErrNoTemplate) {
+				t.Fatalf("Render error = %v, want %v", err, ErrNoTemplate)
+			}
+			if len(w.header) != 0 {
+				t.Errorf("headers = %v, want none", w.header)
+			}
+		})
 	}
 }
 

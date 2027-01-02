@@ -82,6 +82,10 @@ func GenerateTemplates(templatesPath string, funcs ...template.FuncMap) (map[str
 // Render finds the specified template in the map of templates, executes it,
 // and streams it to the writer. If template execution fails after output has
 // begun, the status and a partial response may already have been written.
+//
+// Render sets Content-Type to "text/html; charset=utf-8" unless the header
+// already has a value. If the template isn't found, it returns ErrNoTemplate
+// without touching the response.
 func Render(w http.ResponseWriter, status int, templates map[string]*template.Template, ns, name string, data any) error {
 	t, ok := templates[ns]
 	if !ok {
@@ -93,6 +97,10 @@ func Render(w http.ResponseWriter, status int, templates map[string]*template.Te
 		return ErrNoTemplate
 	}
 
+	// net/http's content sniffing labels many HTML fragments as text/plain.
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	}
 	w.WriteHeader(status)
 	return t.ExecuteTemplate(w, name, data)
 }
